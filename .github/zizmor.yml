@@ -1,0 +1,7 @@
+# Settings for zizmor, which the Lint job runs.
+rules:
+  # CI tests this repository's action with `uses: ./`, which runs the checked-out commit. GitHub's `$/`
+  # self-repository form would run the same commit, but actionlint 1.7.12 does not accept it yet
+  # (https://github.com/rhysd/actionlint/issues/711). Revisit when actionlint supports it.
+  self-repository:
+    disable: true
