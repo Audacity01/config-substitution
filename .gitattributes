@@ -1,0 +1,2 @@
+# Normalise line endings in the repository; check out LF everywhere, so that bash runs the scripts on Windows too.
+* text=auto eol=lf

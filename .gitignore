@@ -1,0 +1,4 @@
+# devkit's source, checked out by CI to build the package and the stand-in release.
+/_devkit/
+# Copies of the fixtures that the CI tests substitute into.
+/tests/work/
