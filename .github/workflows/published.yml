@@ -1,0 +1,79 @@
+name: Published devkit
+
+# Run by hand after a devkit release: tests the action with that devkit-cli version from nuget.org, and with the
+# native binary from its GitHub release on a runner whose .NET SDKs are hidden. Each run adds three downloads to the
+# package and one to each release archive, so run it once per release, not on a schedule.
+
+on:
+  workflow_dispatch:
+    inputs:
+      devkit-version:
+        description: The devkit-cli version to test (published on nuget.org and as a devkit GitHub release)
+        required: true
+        default: 1.3.0-rc.1
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  published:
+    name: ${{ matrix.install }} (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        install: [nuget, binary]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - if: matrix.install == 'nuget'
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Hide the .NET SDKs, so that the action downloads the native binary
+        if: matrix.install == 'binary'
+        run: |
+          mkdir -p "$RUNNER_TEMP/old-dotnet"
+          printf '#!/usr/bin/env bash\necho "8.0.416 [/opt/old-dotnet/sdk]"\n' >"$RUNNER_TEMP/old-dotnet/dotnet"
+          chmod +x "$RUNNER_TEMP/old-dotnet/dotnet"
+          echo "$RUNNER_TEMP/old-dotnet" >>"$GITHUB_PATH"
+
+      - name: Copy the fixtures to substitute into
+        run: |
+          mkdir -p tests/work
+          cp tests/fixtures/appsettings.json tests/fixtures/module.json tests/work/
+
+      - name: Substitute variables
+        uses: ./
+        with:
+          files: 'tests/work/appsettings.json, tests/work/module.json'
+          devkit-version: ${{ inputs.devkit-version }}
+        env:
+          ConnectionStrings.Default: Server=db.example.com;Database=app
+          Logging__LogLevel__Default: Warning
+          Port: '9090'
+          Features.0.Enabled: 'true'
+          version: 1.2.3
+          download: https://example.com/example-module-1.2.3.zip
+
+      - name: Check the files and the install method
+        env:
+          INSTALL: ${{ matrix.install }}
+          VERSION: ${{ inputs.devkit-version }}
+        run: |
+          cmp tests/work/appsettings.json tests/expected/appsettings.json
+          cmp tests/work/module.json tests/expected/module.json
+          # dotnet tool install keeps the package in a .store folder; the native binary has none.
+          if [[ $INSTALL == nuget ]]; then
+            test -d "$RUNNER_TEMP/devkit/$VERSION/.store"
+          else
+            test ! -e "$RUNNER_TEMP/devkit/$VERSION/.store"
+          fi

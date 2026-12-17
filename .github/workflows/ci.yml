@@ -1,0 +1,307 @@
+name: CI
+
+# Tests the action on Linux, Windows and macOS against devkit-cli built from Audacity01/devkit main, installed from a
+# local folder through the test-only nuget-source input, and against a stand-in release for the native binary
+# fallback. CI never installs devkit from nuget.org or downloads the real release assets, so it adds nothing to their
+# download counts. The last job reads the test jobs' logs and fails if a substituted value appears in them.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --proto '=https' -o "$RUNNER_TEMP/$archive" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/$archive"
+          echo "$ACTIONLINT_SHA256  $RUNNER_TEMP/$archive" | sha256sum --check --strict -
+          tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" -color
+
+      - name: ShellCheck
+        run: |
+          shellcheck --version
+          shellcheck scripts/*.sh tests/*.sh
+
+      - name: zizmor
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: pipx run zizmor==1.33.1 --format=github .
+
+  pack:
+    name: Pack devkit-cli
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+      devkit-sha: ${{ steps.pack.outputs.devkit-sha }}
+    steps:
+      - name: Check out Audacity01/devkit main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Audacity01/devkit
+          ref: main
+          path: devkit
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Pack
+        id: pack
+        working-directory: devkit
+        run: |
+          set -euo pipefail
+          # A version that nuget.org never has, so that the install can only come from the local folder.
+          version="1.3.0-ci.${GITHUB_RUN_ID}.${GITHUB_RUN_ATTEMPT}"
+          dotnet pack src/DevKit.Cli -c Release -p:Version="$version" -o "$RUNNER_TEMP/nupkg"
+          test -f "$RUNNER_TEMP/nupkg/devkit-cli.$version.nupkg"
+          echo "version=$version" >>"$GITHUB_OUTPUT"
+          echo "devkit-sha=$(git rev-parse HEAD)" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: devkit-cli-nupkg
+          path: ${{ runner.temp }}/nupkg/*.nupkg
+          if-no-files-found: error
+          retention-days: 7
+
+  test:
+    name: Test (${{ matrix.os }})
+    needs: pack
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out the devkit commit that was packed
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: Audacity01/devkit
+          ref: ${{ needs.pack.outputs.devkit-sha }}
+          path: _devkit
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 10.0.x
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: devkit-cli-nupkg
+          path: ${{ runner.temp }}/nupkg
+
+      - name: Copy the fixtures to substitute into
+        run: |
+          mkdir -p tests/work/dotted tests/work/underscores tests/work/other
+          cp tests/fixtures/appsettings.json tests/fixtures/module.json tests/work/dotted/
+          cp tests/fixtures/appsettings.json tests/work/underscores/
+          cp tests/fixtures/no-match.json tests/fixtures/Web.config tests/work/other/
+
+      # The action as a workflow uses it, with devkit-cli installed by dotnet tool install from the package above.
+      # The same step as with microsoft/variable-substitution@v1: a comma-separated files list and dotted names.
+      - name: Names with dots, as in variable-substitution
+        id: dotted
+        uses: ./
+        with:
+          files: 'tests/work/dotted/appsettings.json, tests/work/dotted/module.json'
+          devkit-version: ${{ needs.pack.outputs.version }}
+          nuget-source: ${{ runner.temp }}/nupkg
+        env:
+          ConnectionStrings.Default: Server=db.example.com;Database=app
+          Logging.LogLevel.Default: Warning
+          Port: '9090'
+          Features.0.Enabled: 'true'
+          version: 1.2.3
+          download: https://example.com/example-module-1.2.3.zip
+
+      - name: Names with __, as .NET spells them
+        id: underscores
+        uses: ./
+        with:
+          files: tests/work/underscores/*.json
+          devkit-version: ${{ needs.pack.outputs.version }}
+          nuget-source: ${{ runner.temp }}/nupkg
+        env:
+          ConnectionStrings__Default: Server=db.example.com;Database=app
+          Logging__LogLevel__Default: Warning
+          Port: '9090'
+          Features__0__Enabled: 'true'
+
+      - name: No key matches a variable (expected to fail)
+        id: no-match
+        continue-on-error: true
+        uses: ./
+        with:
+          files: tests/work/other/no-match.json
+          devkit-version: ${{ needs.pack.outputs.version }}
+          nuget-source: ${{ runner.temp }}/nupkg
+
+      - name: A glob that matches no file (expected to fail)
+        id: missing
+        continue-on-error: true
+        uses: ./
+        with:
+          files: tests/work/missing/*.json
+          devkit-version: ${{ needs.pack.outputs.version }}
+          nuget-source: ${{ runner.temp }}/nupkg
+        env:
+          Port: '9090'
+
+      - name: An XML file (expected to fail)
+        id: xml
+        continue-on-error: true
+        uses: ./
+        with:
+          files: tests/work/other/Web.config
+          devkit-version: ${{ needs.pack.outputs.version }}
+          nuget-source: ${{ runner.temp }}/nupkg
+        env:
+          ConnectionStrings.Default: Server=db.example.com;Database=app
+
+      - name: An empty files input (expected to fail)
+        id: empty
+        continue-on-error: true
+        uses: ./
+        with:
+          files: ' , '
+          devkit-version: ${{ needs.pack.outputs.version }}
+          nuget-source: ${{ runner.temp }}/nupkg
+
+      - name: Check the files and the outcomes
+        env:
+          DOTTED: ${{ steps.dotted.outcome }}
+          UNDERSCORES: ${{ steps.underscores.outcome }}
+          NO_MATCH: ${{ steps.no-match.outcome }}
+          MISSING: ${{ steps.missing.outcome }}
+          XML: ${{ steps.xml.outcome }}
+          EMPTY: ${{ steps.empty.outcome }}
+        run: |
+          status=0
+          expect() {
+            if [[ $2 == "$3" ]]; then
+              echo "ok   $1: $2"
+            else
+              echo "FAIL $1: '$2', expected '$3'"
+              status=1
+            fi
+          }
+          same() {
+            if cmp -s "$1" "$2"; then
+              echo "ok   $1 is as expected"
+            else
+              echo "FAIL $1 differs from $2:"
+              diff "$2" "$1" || true
+              status=1
+            fi
+          }
+          expect dotted "$DOTTED" success
+          expect underscores "$UNDERSCORES" success
+          expect no-match "$NO_MATCH" failure
+          expect missing "$MISSING" failure
+          expect xml "$XML" failure
+          expect empty "$EMPTY" failure
+          same tests/work/dotted/appsettings.json tests/expected/appsettings.json
+          same tests/work/dotted/module.json tests/expected/module.json
+          same tests/work/underscores/appsettings.json tests/expected/appsettings.json
+          same tests/work/other/no-match.json tests/fixtures/no-match.json
+          same tests/work/other/Web.config tests/fixtures/Web.config
+          exit "$status"
+
+      # The native binary fallback, against a stand-in release built from the same devkit commit.
+      - name: Build a stand-in devkit release for this runner
+        env:
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: bash tests/make-release.sh _devkit "$VERSION" "$RUNNER_TEMP/releases"
+
+      - name: Test the install script without a .NET 10 SDK
+        id: binary
+        env:
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: bash tests/test-install.sh "$RUNNER_TEMP/releases" "$VERSION"
+
+      # Values set inside the script only, so that nothing but devkit and the action's script could print them;
+      # the Logs job searches this job's log for them.
+      - name: Substitute values that must not reach the log, with the devkit-cli tool
+        env:
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          exe="$RUNNER_TEMP/devkit/$VERSION/devkit"
+          if [[ $RUNNER_OS == Windows ]]; then
+            exe+=.exe
+          fi
+          bash tests/leak-test.sh "$exe"
+
+      - name: Substitute values that must not reach the log, with the native binary
+        env:
+          DEVKIT: ${{ steps.binary.outputs.binary }}
+        run: bash tests/leak-test.sh "$DEVKIT"
+
+      # A runner may put a newer bash first on PATH; self-hosted Macs often have only Apple's bash 3.2.
+      - name: Run the scripts with macOS's own bash 3.2
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          temp="$RUNNER_TEMP/nuget-with-bash-3.2"
+          nupkg="$RUNNER_TEMP/nupkg"
+          mkdir -p "$RUNNER_TEMP/bash-3.2" "$temp"
+          ln -s /bin/bash "$RUNNER_TEMP/bash-3.2/bash"
+          export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
+          bash --version | head -n 1
+          bash tests/test-install.sh "$RUNNER_TEMP/releases" "$VERSION"
+          RUNNER_TEMP="$temp" GITHUB_OUTPUT="$temp/output" DEVKIT_VERSION="$VERSION" \
+            DEVKIT_NUGET_SOURCE="$nupkg" DEVKIT_INSTALL_METHOD=nuget bash scripts/install-devkit.sh
+          bash tests/leak-test.sh "$temp/devkit/$VERSION/devkit"
+
+  logs:
+    name: Logs show no substituted value
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Search the Test jobs' logs for the values
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash tests/check-logs.sh
