@@ -271,6 +271,23 @@ jobs:
           DEVKIT: ${{ steps.binary.outputs.binary }}
         run: bash tests/leak-test.sh "$DEVKIT"
 
+      # A runner may put a newer bash first on PATH; self-hosted Macs often have only Apple's bash 3.2.
+      - name: Run the scripts with macOS's own bash 3.2
+        if: runner.os == 'macOS'
+        env:
+          VERSION: ${{ needs.pack.outputs.version }}
+        run: |
+          temp="$RUNNER_TEMP/nuget-with-bash-3.2"
+          nupkg="$RUNNER_TEMP/nupkg"
+          mkdir -p "$RUNNER_TEMP/bash-3.2" "$temp"
+          ln -s /bin/bash "$RUNNER_TEMP/bash-3.2/bash"
+          export PATH="$RUNNER_TEMP/bash-3.2:$PATH"
+          bash --version | head -n 1
+          bash tests/test-install.sh "$RUNNER_TEMP/releases" "$VERSION"
+          RUNNER_TEMP="$temp" GITHUB_OUTPUT="$temp/output" DEVKIT_VERSION="$VERSION" \
+            DEVKIT_NUGET_SOURCE="$nupkg" DEVKIT_INSTALL_METHOD=nuget bash scripts/install-devkit.sh
+          bash tests/leak-test.sh "$temp/devkit/$VERSION/devkit"
+
   logs:
     name: Logs show no substituted value
     needs: test
