@@ -33,7 +33,9 @@ assets.
 
 `tests/leak-test.sh` substitutes values that hold a token derived from the run, set only inside the script so that
 the runner never lists them, through a success, a conflict and an invalid file. The `Logs show no substituted value`
-job downloads each Test job's log and fails if the token appears in it.
+job downloads each Test job's log and fails if the token appears in it. When a hosted macOS runner never picks up its
+job ("The job was not acquired"), re-run the failed jobs only (`gh run rerun <run> --failed`): the token is the same
+in every attempt, and the log check reads the latest log of every Test job, re-run or not.
 
 Some steps are expected to fail and leave error annotations on the run; the step after them checks their outcomes.
 

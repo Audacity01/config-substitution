@@ -9,7 +9,6 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 repo=${GITHUB_REPOSITORY:?}
 run=${GITHUB_RUN_ID:?}
-attempt=${GITHUB_RUN_ATTEMPT:?}
 api=${GITHUB_API_URL:-https://api.github.com}
 tokens=()
 for os in Linux Windows macOS; do
@@ -19,7 +18,8 @@ work=$(mktemp -d)
 failures=0
 checked=0
 
-jobs=$(gh api "repos/$repo/actions/runs/$run/attempts/$attempt/jobs?per_page=100" \
+# filter=latest: the latest attempt of each job, also of jobs that a re-run of failed jobs did not run again.
+jobs=$(gh api "repos/$repo/actions/runs/$run/jobs?filter=latest&per_page=100" \
   --jq '.jobs[] | select(.name | startswith("Test (")) | "\(.id) \(.name)"')
 while IFS=' ' read -r id name; do
   [[ -n $id ]] || continue
