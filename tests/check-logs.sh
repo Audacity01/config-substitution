@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Downloads the log of every Test job of this workflow run and fails if a token from tests/leak-token.sh appears in
 # it, that is, if a value that tests/leak-test.sh substituted reached the log. Needs GH_TOKEN with actions: read.
+# The logs are downloaded with curl: gh api refuses to write a response that holds terminal escape sequences, as
+# job logs do.
 
 set -euo pipefail
 
@@ -8,6 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=${GITHUB_REPOSITORY:?}
 run=${GITHUB_RUN_ID:?}
 attempt=${GITHUB_RUN_ATTEMPT:?}
+api=${GITHUB_API_URL:-https://api.github.com}
 tokens=()
 for os in Linux Windows macOS; do
   tokens+=("$(bash "$here/leak-token.sh" "$os")")
@@ -23,12 +26,14 @@ while IFS=' ' read -r id name; do
   log="$work/$id.log"
   # A job's log can take a few seconds to appear after the job ends.
   for try in 1 2 3 4 5 6; do
-    if gh api "repos/$repo/actions/jobs/$id/logs" >"$log" 2>/dev/null && grep -q 'leak-test-complete' "$log"; then
+    if curl --fail --silent --show-error --location --proto '=https' -H "Authorization: Bearer ${GH_TOKEN:?}" \
+      -H 'Accept: application/vnd.github+json' -o "$log" "$api/repos/$repo/actions/jobs/$id/logs" &&
+      grep -q 'leak-test-complete' "$log"; then
       break
     fi
     sleep $((try * 5))
   done
-  if ! grep -q 'leak-test-complete' "$log"; then
+  if ! grep -q 'leak-test-complete' "$log" 2>/dev/null; then
     echo "FAIL $name: no complete leak test in the log (did the job fail before it?)"
     failures=$((failures + 1))
     continue
@@ -43,7 +48,7 @@ while IFS=' ' read -r id name; do
     echo "FAIL $name: a substituted value appears in the job's log"
     failures=$((failures + 1))
   else
-    echo "ok   $name: $(wc -l <"$log" | tr -d ' ') log lines, no substituted value"
+    echo "ok   $name: $(grep -c 'leak-test-complete' "$log") leak tests, no substituted value in $(wc -l <"$log" | tr -d ' ') log lines"
   fi
   checked=$((checked + 1))
 done <<<"$jobs"

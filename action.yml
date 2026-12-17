@@ -1,5 +1,5 @@
 name: Config Substitution
-description: Substitute environment variables and secrets into appsettings.json and other JSON files, keeping comments. A drop-in for microsoft/variable-substitution, powered by devkit.
+description: Substitute env vars and secrets into appsettings.json, keeping comments. A drop-in for microsoft/variable-substitution.
 author: Vaibhav Joshi
 
 branding:
