@@ -9,8 +9,9 @@ deploy time. It takes the same `files` input and the same variable names as
 runs [`devkit config substitute`](https://github.com/Audacity01/devkit/blob/main/docs/config-substitute.md), with the
 same behaviour on Linux, Windows and macOS runners.
 
-> **Status: not released yet.** `v1` will be tagged when devkit-cli 1.3.0 is on nuget.org; until then `@v1` in the
-> examples below does not resolve. CI tests the action on every push against devkit's main branch.
+> **Status: preview, `v0.1.0`.** It runs devkit-cli 1.3.0-rc.1 from nuget.org. `v1.0.0` and the moving `v1` tag follow
+> devkit-cli 1.3.0 (planned for 2027-01-12); until then use `@v0.1.0`. CI tests the action on every push against
+> devkit's main branch.
 
 ## Moving from microsoft/variable-substitution
 
@@ -19,7 +20,7 @@ Change the `uses:` line; the `files` input and the variables stay as they are:
 ```diff
        - uses: actions/checkout@v7
 -      - uses: microsoft/variable-substitution@v1
-+      - uses: Audacity01/config-substitution@v1
++      - uses: Audacity01/config-substitution@v0.1.0
          with:
            files: 'publish/appsettings.json'
          env:
@@ -58,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # ... build and publish to ./publish ...
-      - uses: Audacity01/config-substitution@v1
+      - uses: Audacity01/config-substitution@v0.1.0
         with:
           files: 'publish/appsettings.json'
         env:
@@ -111,7 +112,7 @@ top-level key named `Path`; read the list of keys in the log once when you adopt
 - Files are written only after every file has been read and substituted, so an invalid file, a pattern that matches
   nothing or two conflicting variables leave every file as it was. Each file is written to a temporary file that is
   renamed over the original, so an interrupted step never leaves a truncated file.
-- For supply-chain safety, pin the action to a full commit SHA, as `uses: Audacity01/config-substitution@<sha> # v1`,
+- For supply-chain safety, pin the action to a full commit SHA, as `uses: Audacity01/config-substitution@<sha> # v0.1.0`,
   and let Dependabot update it.
 - Report a vulnerability privately: see [SECURITY.md](SECURITY.md).
 
